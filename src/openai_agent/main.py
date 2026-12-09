@@ -5,9 +5,12 @@ import sys
 from agents import Agent, Runner, set_default_openai_api, set_tracing_disabled
 from dotenv import load_dotenv
 
+from openai_agent.tools import get_weather
+
 agent = Agent(
     name="Assistant",
     instructions="You are a helpful assistant.",
+    tools=[get_weather],
 )
 
 
@@ -20,11 +23,26 @@ async def main() -> None:
             "（可参考 .env.example）"
         )
 
-    result = await Runner.run(agent, "Write a haiku about recursion in programming.")
-    print(result.final_output)
+    print("已加载工具：get_weather（查询城市天气）")
+    print("请输入提示词，直接回车退出。\n")
+
+    while True:
+        try:
+            user_input = input("你> ").strip()
+        except EOFError:  # 管道输入结束时优雅退出
+            break
+        if not user_input:
+            print("再见！")
+            break
+
+        result = await Runner.run(agent, user_input)
+        print(f"助手> {result.final_output}\n")
 
 
 def run() -> None:
+    # Windows 控制台默认 GBK，强制 UTF-8 避免打印特殊字符报错
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     load_dotenv()
 
     # 防止 .env 中留空的变量覆盖 SDK 默认值（如模型名变成空字符串）
