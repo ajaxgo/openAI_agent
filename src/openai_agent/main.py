@@ -2,15 +2,23 @@ import asyncio
 import os
 import sys
 
-from agents import Agent, Runner, set_default_openai_api, set_tracing_disabled
+from agents import (
+    Agent,
+    Runner,
+    SQLiteSession,
+    set_default_openai_api,
+    set_default_openai_client,
+    set_tracing_disabled,
+)
 from dotenv import load_dotenv
 
-from openai_agent.tools import get_weather
+from openai_agent.tools import get_weather, web_search
+
 
 agent = Agent(
     name="Assistant",
     instructions="You are a helpful assistant.",
-    tools=[get_weather],
+    tools=[get_weather, web_search],
 )
 
 
@@ -23,19 +31,42 @@ async def main() -> None:
             "（可参考 .env.example）"
         )
 
-    print("已加载工具：get_weather（查询城市天气）")
-    print("请输入提示词，直接回车退出。\n")
+    print("已加载工具：get_weather（天气）、web_search（联网搜索）")
+    print("首次请输入：用户名> 内容；之后直接输入内容即可，换用户时再带前缀。\n")
+
+    sessions = {}       # {用户名: session}，按需创建
+    current_user = None # 当前用户：首次输入后自动记住，提示符随之变化
 
     while True:
         try:
-            user_input = input("你> ").strip()
+            if current_user:
+                user_input = input(f"{current_user}> ").strip()
+            else:
+                user_input = input("输入（格式：用户名> 内容）> ").strip()
         except EOFError:  # 管道输入结束时优雅退出
             break
         if not user_input:
             print("再见！")
             break
 
-        result = await Runner.run(agent, user_input)
+        # 带 "用户名>" 前缀 → 指定/切换用户；否则沿用当前用户
+        if ">" in user_input:
+            username, _, content = user_input.partition(">")
+            username, content = username.strip(), content.strip()
+            if not username or not content:
+                print("格式错误，示例：alice> 北京天气怎么样")
+                continue
+            current_user = username
+        else:
+            if current_user is None:
+                print("请先指定用户，格式：alice> 内容")
+                continue
+            content = user_input
+
+        if current_user not in sessions:
+            sessions[current_user] = SQLiteSession(f"user_{current_user}", "chat.db")
+
+        result = await Runner.run(agent, content, session=sessions[current_user])
         print(f"助手> {result.final_output}\n")
 
 
@@ -50,14 +81,29 @@ def run() -> None:
         if os.environ.get(var) == "":
             del os.environ[var]
 
-    if os.environ.get("OPENAI_BASE_URL"):
-        # 第三方中转：普遍只支持 Chat Completions（不支持 Responses API），
+    base_url = os.environ.get("OPENAI_BASE_URL")
+    if base_url:
+        # 第三方中转/本地模型：普遍只支持 Chat Completions（不支持 Responses API），
         # 且不应向 OpenAI 平台上报 trace。若中转明确支持 Responses API，可删除下一行。
         set_default_openai_api("chat_completions")
         set_tracing_disabled(True)
+
+        # 本地模型（localhost/127.0.0.1）必须绕过系统代理：
+        # 代理工具会拦截 localhost 请求导致连接失败，trust_env=False 让客户端忽略代理。
+        if "localhost" in base_url or "127.0.0.1" in base_url:
+            import httpx2 as httpx
+            from openai import AsyncOpenAI
+
+            local_client = AsyncOpenAI(
+                base_url=base_url,
+                api_key=os.environ.get("OPENAI_API_KEY") or "local-vllm",
+                http_client=httpx.AsyncClient(trust_env=False, timeout=120.0),
+            )
+            set_default_openai_client(local_client)
 
     asyncio.run(main())
 
 
 if __name__ == "__main__":
     run()
+
