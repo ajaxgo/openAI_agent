@@ -1,12 +1,10 @@
 import asyncio
 import os
 import sys
-from pathlib import Path
 
 from agents import (
     Agent,
     Runner,
-    SQLiteSession,
     set_default_openai_api,
     set_default_openai_client,
     set_tracing_disabled,
@@ -15,11 +13,9 @@ from dotenv import load_dotenv
 from openai.types.responses import ResponseTextDeltaEvent
 
 from tools import fetch_page, get_weather, web_search
+from tools.session_store import get_session
 
 
-# 数据库固定在项目根目录，与启动位置无关
-# src/main.py → parents[0]=src, parents[1]=项目根
-DB_PATH = Path(__file__).resolve().parents[1] / "chat.db"
 
 agent = Agent(
     name="Assistant",
@@ -70,7 +66,7 @@ async def main() -> None:
             content = user_input
 
         if current_user not in sessions:
-            sessions[current_user] = SQLiteSession(f"user_{current_user}", str(DB_PATH))
+            sessions[current_user] = get_session(f"user_{current_user}")
 
         result = Runner.run_streamed(agent, content, session=sessions[current_user])  # run_streamed 是同步调用，不能 await
         async for event in result.stream_events():
@@ -117,6 +113,9 @@ def run() -> None:
 
 if __name__ == "__main__":
     run()
+
+
+
 
 
 

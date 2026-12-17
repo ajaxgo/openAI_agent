@@ -16,6 +16,8 @@ from agents import (
 from dotenv import load_dotenv
 from pydantic import BaseModel
 
+from tools.session_store import get_session
+
 
 # 输出契约：Pydantic 模型会被 SDK 转成 JSON Schema 约束模型输出
 class CalendarEvent(BaseModel):
@@ -32,7 +34,8 @@ agent = Agent(
 
 
 async def main() -> None:
-    result = await Runner.run(agent, "明天下午3点和王经理、李总监开产品评审会。")
+    session = get_session("output_demo")   # 历史统一落到项目根目录的 chat.db
+    result = await Runner.run(agent, "明天下午3点和王经理、李总监开产品评审会。", session=session)
     event = result.final_output  # ← 直接是 CalendarEvent 实例，不是字符串
     print(f"类型: {type(event).__name__}")
     print(f"事件: {event.name}")
@@ -67,3 +70,5 @@ def run() -> None:
 
 if __name__ == "__main__":
     run()
+
+
