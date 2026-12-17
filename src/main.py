@@ -1,6 +1,7 @@
 import asyncio
 import os
 import sys
+from pathlib import Path
 
 from agents import (
     Agent,
@@ -11,14 +12,19 @@ from agents import (
     set_tracing_disabled,
 )
 from dotenv import load_dotenv
+from openai.types.responses import ResponseTextDeltaEvent
 
-from openai_agent.tools import get_weather, web_search
+from tools import fetch_page, get_weather, web_search
 
+
+# 数据库固定在项目根目录，与启动位置无关
+# src/main.py → parents[0]=src, parents[1]=项目根
+DB_PATH = Path(__file__).resolve().parents[1] / "chat.db"
 
 agent = Agent(
     name="Assistant",
     instructions="You are a helpful assistant.",
-    tools=[get_weather, web_search],
+    tools=[get_weather, web_search, fetch_page],
 )
 
 
@@ -31,7 +37,7 @@ async def main() -> None:
             "（可参考 .env.example）"
         )
 
-    print("已加载工具：get_weather（天气）、web_search（联网搜索）")
+    print("已加载工具：get_weather（天气）、web_search（联网搜索）、fetch_page（读取网页）")
     print("首次请输入：用户名> 内容；之后直接输入内容即可，换用户时再带前缀。\n")
 
     sessions = {}       # {用户名: session}，按需创建
@@ -64,10 +70,15 @@ async def main() -> None:
             content = user_input
 
         if current_user not in sessions:
-            sessions[current_user] = SQLiteSession(f"user_{current_user}", "chat.db")
+            sessions[current_user] = SQLiteSession(f"user_{current_user}", str(DB_PATH))
 
-        result = await Runner.run(agent, content, session=sessions[current_user])
-        print(f"助手> {result.final_output}\n")
+        result = Runner.run_streamed(agent, content, session=sessions[current_user])  # run_streamed 是同步调用，不能 await
+        async for event in result.stream_events():
+          if event.type == "raw_response_event" and isinstance(
+              event.data, ResponseTextDeltaEvent
+          ):
+            print(event.data.delta, end="", flush=True)
+        print()  # 结束换行
 
 
 def run() -> None:
@@ -106,4 +117,7 @@ def run() -> None:
 
 if __name__ == "__main__":
     run()
+
+
+
 
